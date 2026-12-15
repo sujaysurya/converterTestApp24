@@ -194,3 +194,294 @@ Medium
 Blast-Radius Impact Analysis
 Unintended regressions in downstream services
 High
+
+
+Spec-driven agentic development framework: execution plan
+
+Dec 15, 2026 @Don
+
+## Summary and verdict
+
+Build **Keel** (working name): a spec platform where every requirement is executable, traced to code, and enforced at merge and in production. It can be built on your React, Spring Boot, VS Code and Atlassian setup in about 26 weeks with 2–3 engineers (my estimate).
+
+- **Where to win:** proof that code matches the spec. OpenSpec manages change proposals well, but its checks are mainly structural.
+- **What not to claim:** OpenSpec is MIT-licensed, so anyone can add features to it. Your advantage is a server, a traceability graph and independent verification, which its file-and-prompt design does not provide.
+- **Fix first:** move server-side model calls from the VS Code bridge to the GitHub Copilot SDK.
+- **How to prove it:** a head-to-head benchmark on your own Jira history, with pass marks set before you run it.
+
+Assumptions: 2–3 engineers, a Copilot Business or Enterprise organization, GitHub for source control and CI, and PostgreSQL available.
+
+## Competitive baseline
+
+The open gap in the market is enforcement: most tools ask an agent to follow the spec, and few fail a build when it does not.
+
+| Tool | What it does well | Gap Keel targets |
+| --- | --- | --- |
+| [OpenSpec](https://github.com/Fission-AI/OpenSpec) | Change folders with requirement deltas; 30+ coding tools; cross-repo Stores in beta | Validation is structural and verify only reports |
+| [Spec Kit](https://codemyspec.com/blog/best-spec-driven-development-tools) | Constitution-to-tasks flow; a converge step compares code with spec | Convergence is an agent's reading, not a failing test |
+| [Kiro](https://codemyspec.com/blog/best-spec-driven-development-tools) | EARS requirements; property-based tests derived from them | Tied to its own credits; review gates are not enforcement |
+| [Tessl](https://codemyspec.com/blog/best-spec-driven-development-tools) | Moved to a skills registry and software factory platform | Its spec-to-code compiler never reached general availability |
+
+OpenSpec moves fast: [v2.0 to v2.2](https://github.com/Fission-AI/OpenSpec/releases) shipped in November 2026, and a [December comparison](https://codemyspec.com/blog/best-spec-driven-development-tools) reports v2.4.0 on 11 December. That comparison's author sells a competing tool, so test its claims yourself. Re-check this baseline every month.
+
+Kiro already generates property tests, and Spec Kit already checks convergence. Neither counts as a unique selling point on its own.
+
+## Fix first: the Copilot bridge
+
+Do not build the platform on an extension that serves REST requests by calling Copilot models inside one developer's VS Code.
+
+- The [VS Code Language Model API](https://code.visualstudio.com/api/extension-guides/ai/language-model) needs user consent and expects model selection from a user action.
+- A server that depends on an open editor has one user's quota, identity and uptime.
+- I found no GitHub statement that clearly allows or forbids this pattern for a web app. Ask your GitHub account team in writing.
+
+The supported route is the [Copilot SDK](https://blog.github.com/changelog/2026-06-02-copilot-sdk-is-now-generally-available/), generally available since June 2026 with a [Java library](https://github.com/github/copilot-sdk). It provides sessions, tool calls, streaming and MCP, so Spring Boot can call it directly.
+
+| Use | Authentication | Note |
+| --- | --- | --- |
+| Interactive work in the web console | GitHub OAuth, per user | Usage is attributed to the person |
+| Background jobs and CI | [GitHub App, server-to-server](https://www.parasmadan.in/blog/github-copilot-server-to-server-authentication) | Public preview since 27 October 2026; Business and Enterprise only |
+| Fallback if policy blocks either | Your own OpenAI or Anthropic API keys | Billed outside Copilot |
+
+Copilot is [billed by usage](https://docs.github.com/en/billing/concepts/product-billing/github-copilot-billing) in AI credits worth $0.01 each. Set a stop-usage budget, since an alert alone does not stop spending.
+
+**Keep the extension** for what needs the editor: showing specs, launching tasks, and local checks. Put model access behind a `ModelGateway` interface in Java, so the provider can change without touching agents.
+
+## Differentiators
+
+One principle drives all of them: **no requirement is done without evidence that an agent cannot write for itself**.
+
+| # | Feature | How it works | Priority |
+| --- | --- | --- | --- |
+| 1 | Proof-carrying requirements | Each requirement compiles to tests; the merge is blocked without passing evidence | Must |
+| 2 | Hollow-test detector | Mutation testing on code linked to a requirement; surviving mutants mean weak proof | Must |
+| 3 | Separation of duties | The agent writing code cannot edit the spec or acceptance tests; a different vendor's model reviews | Must |
+| 4 | Living traceability graph | Jira story, requirement, API, class, test, commit and runtime span are linked and queryable | Must |
+| 5 | Ambiguity probe | Three independent agents derive examples from one requirement; disagreement blocks approval | Must |
+| 6 | Risk-adaptive ceremony | A typo gets a one-line spec; a payment or security change gets full gates | Must |
+| 7 | Spec recovery for existing code | Drafts specs from code and tests, each marked with confidence until a person confirms it | Should |
+| 8 | Semantic conflict detection | Flags two open changes that alter the same behaviour, even in different files | Should |
+| 9 | Jira and Confluence drift | An edited ticket or page marks dependent requirements stale | Should |
+| 10 | Production drift sentinel | Telemetry is checked against latency, error and invariant clauses; a breach opens a change | Could |
+| 11 | Evidence and cost ledger | Model, prompt hash, credits, approver and test results stored for every requirement | Should |
+
+Together, 1 to 3 are the headline: the platform can show **why** a change can be trusted.
+
+## Target architecture
+
+*Diagram: One server owns the specs and every surface calls it (target architecture)*
+
+Your current backend keeps serving the product; Keel is a separate set of modules beside it. Specs live in Git next to the code, while the database holds run state and a rebuildable index.
+
+| Module | Technology | Reuses |
+| --- | --- | --- |
+| `keel-core` | Java library: schemas, deltas, graph rules | New |
+| `keel-server` | Spring Boot, SSE, PostgreSQL with pgvector | Your Spring Boot skills and request flow |
+| `keel-console` | React and TypeScript | Your front end |
+| `keel-vscode` | Extension | Your event-bridge folder |
+| `keel-mcp` | MCP server exposing specs, impact and verify to Copilot agent mode | New |
+| `keel-cli` and CI action | Java CLI sharing `keel-core` | New |
+
+A graph database is unnecessary at first: recursive SQL queries over a link table are enough.
+
+## Spec model and repository layout
+
+A spec is structured YAML with readable prose inside, so both people and compilers can use it.
+
+```text
+keel/
+  constitution.yaml          # non-negotiable rules
+  policy.yaml                # risk tiers, gates, model routing, budgets
+  capabilities/orders/
+    spec.yaml                # current truth
+    contracts/openapi.yaml
+  changes/PROJ-142-cancel-order/
+    intent.md                # why, scope, non-goals
+    delta.yaml               # added, modified, removed requirements
+    design.md
+    tasks.yaml               # dependency graph of tasks
+    evidence/                # test, mutation and review results
+```
+
+```yaml
+id: ORD-007
+version: 2
+risk: high
+ears: WHEN a customer cancels an order that has not shipped,
+      THE SYSTEM SHALL set it to CANCELLED and release stock.
+sources: [jira:PROJ-142, confluence:884213@v6]
+examples:
+  - given: {status: PAID}
+    when: POST /orders/{id}/cancel
+    then: {code: 200, status: CANCELLED}
+  - given: {status: SHIPPED}
+    when: POST /orders/{id}/cancel
+    then: {code: 409, status: SHIPPED}
+invariants:
+  - releasedStock == orderedQuantity exactly once
+nonFunctional: {p95LatencyMs: 300}
+verify: [acceptance, property, contract, mutation]
+```
+
+**Traceability** uses `@Implements("ORD-007")` on Java code, `@Tag("ORD-007")` on JUnit tests, and a comment tag in React files. CI writes the links and file hashes to `trace.lock`. A changed hash without fresh evidence marks the requirement stale.
+
+A tag only claims a link. Coverage and mutation results confirm that the test exercises the tagged code.
+
+## Workflow and agents
+
+A change moves through eight stages, and the server, not the agent, decides when it advances.
+
+| Stage | Agent and model class | Output | Gate to pass |
+| --- | --- | --- | --- |
+| 1. Intake | Triage, small model | Intent, risk tier, impacted nodes | Risk tier confirmed |
+| 2. Specify | Analyst, strong reasoning | Delta requirements and examples | Schema valid, sources cited |
+| 3. Challenge | Three probes plus a critic | Ambiguities, conflicts, missing cases | Person approves the spec |
+| 4. Design | Architect, strong reasoning | Design, API contract, task graph | Person approves for medium and high risk |
+| 5. Prove first | Test author, separate session | Failing acceptance and property tests | Tests fail for the right reason |
+| 6. Implement | Coder, one task per session | Code on a branch | Build and tests pass |
+| 7. Verify | Reviewer from another vendor | Evidence bundle and findings | All checks in the next section |
+| 8. Archive | Librarian, small model | Updated specs, graph, Jira and Confluence | Person merges |
+
+**Loop rules**
+
+- A failed check returns to stage 6 with only the failing evidence, at most three times, then goes to a person.
+- A wrong spec returns to stage 2. The coder can raise a dispute but cannot edit the spec or tests.
+- Every run has a credit cap, a time limit and an allowed list of tools and paths.
+- Every stage is resumable: state is in the database, and artifacts are in Git.
+
+| Risk tier | Example | Stages run |
+| --- | --- | --- |
+| Low | Copy or styling | 1, 6, 7, 8 |
+| Medium | New field or endpoint | All; one approval covers spec and design |
+| High | Money, authentication, data migration | All; two approvals |
+
+Rules decide the minimum tier from the paths and data touched. A model can raise it, never lower it.
+
+## Verification engine
+
+Deterministic tools decide pass or fail; model review only adds findings.
+
+| Check | Java backend | React frontend | Blocks merge |
+| --- | --- | --- | --- |
+| Acceptance examples | JUnit 5, REST Assured, Testcontainers | Playwright | Yes |
+| Properties and invariants | jqwik | fast-check | Yes |
+| API contract and breaking changes | Schemathesis, openapi-diff | Generated TypeScript client | Yes |
+| Architecture rules | ArchUnit | dependency-cruiser | Yes |
+| Test strength | PIT on changed code | StrykerJS on changed code | Medium and high risk |
+| Security | CodeQL, dependency scan | CodeQL, dependency scan | Yes, high severity |
+| Trace completeness | Every changed requirement has code and evidence | Same | Yes |
+| Independent review | Second-vendor model | Same | Only with a reproducible finding |
+
+**Rules that keep it honest**
+
+- Acceptance tests are read-only to the coder, enforced by file permissions and a CI diff check.
+- Deleted, skipped or weakened tests fail the gate.
+- Start with a mutation score threshold of 70% on changed lines, then tune it from pilot data.
+- Flaky tests are quarantined with an owner and cannot count as evidence.
+- Waivers need a named approver, a reason and an expiry date.
+
+Passing checks is strong evidence, not proof. For the few truly critical invariants, add formal modelling later.
+
+## APIs, data, integrations and security
+
+**Core APIs**
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/changes` | Create a change from a Jira key or free text |
+| `POST /api/changes/{id}/stages/{stage}/runs` | Start a stage; returns a run id |
+| `GET /api/runs/{id}/events` | Stream progress to React (SSE) |
+| `POST /api/changes/{id}/approvals` | Approve or reject against a content hash |
+| `POST /api/verifications` | Submit CI results as evidence |
+| `GET /api/graph/impact?node=` | What depends on this item |
+| `GET /api/drift` | Stale requirements and open breaches |
+
+**Data model**
+
+| Table | Key fields |
+| --- | --- |
+| `requirement_version` | id, version, capability, risk, content hash, status |
+| `change` | jira key, tier, stage, branch, base commit |
+| `task` | change, depends on, allowed paths, state |
+| `trace_link` | from, to, type, commit, confirmed by |
+| `agent_run` | role, model, prompt hash, tokens, credits, outcome |
+| `evidence` | requirement version, check, result, artifact location |
+| `approval` | person, role, content hash, time |
+| `drift_finding` | source, requirement, severity, state |
+
+**Jira and Confluence:** read through your existing MCP connection. Write back only after approval: a status, a comment and a Confluence summary page. Store page versions and ticket update times to detect drift.
+
+**Security**
+
+- Treat ticket, page and repository text as data, never as instructions. An agent reading them gets no write tools for external systems.
+- Run agents in disposable containers with an outbound network allowlist and no production secrets.
+- Use single sign-on and roles: author, approver, administrator.
+- Keep an append-only audit log. Branch protection requires the Keel gate and a human review.
+- Limit who can change `constitution.yaml` and `policy.yaml` with code owners.
+
+## Phased execution plan
+
+Release a usable gate by week 10, then add automation; each phase ends with a demonstrable exit test.
+
+| Phase and weeks | Work | Exit test |
+| --- | --- | --- |
+| **0. Foundations** (1–2) | GitHub confirmation; multi-module build (`keel-core`, `keel-server`, `keel-cli`); `ModelGateway` over the Java SDK; PostgreSQL and Flyway; login; run logging; budgets | A React request streams a model reply through the SDK, with tokens recorded |
+| **1. Spec core** (3–6) | JSON Schema for specs and deltas; parser and validator; EARS linting; delta merge with conflict checks; CLI `init`, `new`, `validate`, `archive`; React spec editor; Jira and Confluence import; constitution | One real story goes from Jira to an approved, valid delta and archives cleanly |
+| **2. Proof gate** (7–10) | Example-to-JUnit generator; jqwik and contract checks; trace annotations; `trace.lock`; PIT and StrykerJS on changed code; evidence store; `keel verify`; GitHub Action | CI blocks a seeded violation, a removed test and a stale trace |
+| **3. Agent workflow** (11–16) | Stage state machine; role prompts; disposable workspaces; path permissions; test author and coder separation; second-vendor review; approvals; retry limits; `keel-mcp` server; VS Code task view | A medium-risk story reaches a reviewable pull request with full evidence |
+| **4. Intelligence** (17–22) | Code graph from Java and TypeScript; impact queries; spec recovery; ambiguity probe; semantic conflict detection; Jira and Confluence drift; graph view in React | Recovery covers one module; seeded conflicts and drifts are flagged |
+| **5. Production and proof** (23–26) | OpenTelemetry tagging and drift sentinel; cost dashboard; security test including prompt injection; documentation; benchmark | Benchmark report with pass or fail on every mark |
+
+**Ownership with three people**
+
+- Engineer 1: spec engine, graph and verification.
+- Engineer 2: orchestrator, model gateway, integrations and security.
+- Engineer 3: React console, VS Code extension and CI.
+
+With two people, merge the third role into the other two and drop production drift from the first release.
+
+**Definition of done for every work item:** its own Keel spec, tests, trace links and a short decision record. Use Keel on itself from week 7.
+
+## Proving it beats OpenSpec
+
+Run both on the same 20 stories, models, starting commits and credit limits. Score with hidden tests written by people who did not build Keel.
+
+| Measure | Proposed pass mark for Keel |
+| --- | --- |
+| Hidden acceptance tests passed | At least 15 points higher |
+| Planted spec-code drifts detected (30 cases) | At least 90% |
+| False merge blocks | Under 5% of correct changes |
+| Human review time per change | At least 20% lower |
+| Credits and elapsed time, low-risk change | No more than 1.2 times OpenSpec |
+| Credits and elapsed time, high-risk change | No more than 2.5 times OpenSpec |
+
+Run each story three times per tool, because model output varies. Publish losses as well as wins.
+
+If the drift or acceptance marks fail, do not market Keel as better. Consider shipping the proof gate as an add-on to OpenSpec, which would still be useful.
+
+## Risks, decisions and first two weeks
+
+| Risk | Response |
+| --- | --- |
+| Copilot policy or preview feature changes | Model gateway with a direct API key fallback |
+| Process feels too heavy | Risk tiers; measure time on small changes from phase 1 |
+| Generated tests share the spec's mistake | Human-approved examples, ambiguity probe, mutation checks |
+| Spec recovery records bugs as intended behaviour | Keep drafts unconfirmed until a person approves |
+| Credit overruns | Per-run caps and an organization stop-usage budget |
+| Scope is too large for the team | Release after phase 2; cut 10, then 7 |
+
+**Decisions to make**
+
+- [ ] Internal tool or commercial product? A product also needs multi-tenancy, licensing review and a different model billing design.
+- [ ] Team size and start date.
+- [ ] Where agents and tests are allowed to run.
+- [ ] Who may approve high-risk specs.
+
+**First two weeks**
+
+- [ ] Day 1: ask GitHub about your bridge, SDK use and server-to-server preview.
+- [ ] Days 2–4: Java SDK spike with streaming and one tool call.
+- [ ] Day 5: write the constitution, with at most 15 rules.
+- [ ] Week 2: hand-write specs for one real story and turn them into tests.
+- [ ] Week 2: run the same story through OpenSpec and record the baseline.
+
+
